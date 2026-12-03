@@ -1,0 +1,61 @@
+name: Sync upstream (tw93/Mole)
+
+# 自动把上游 tw93/Mole 的最新提交合并进本 fork。
+# 每天北京时间 02:00 执行一次，也可在 Actions 页面手动触发。
+# 若上游改动与本 fork 的本地提交冲突，任务会失败并给出提示，不会强行覆盖。
+
+on:
+  schedule:
+    - cron: "0 18 * * *" # UTC 18:00 = 北京时间 02:00
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Merge upstream/main
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Configure git identity
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Add upstream remote and fetch
+        run: |
+          git remote add upstream https://github.com/tw93/Mole.git
+          git fetch --no-tags upstream main
+
+      - name: Check for new commits
+        id: check
+        run: |
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "已是最新，无需同步。"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "上游领先 $(git rev-list --count HEAD..upstream/main) 个提交。"
+          fi
+
+      - name: Merge upstream
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          if git merge --no-edit upstream/main; then
+            git push origin main
+            echo "已同步上游最新提交。"
+          else
+            git merge --abort || true
+            echo "::warning title=同步需要人工处理::上游改动与本 fork 的本地提交存在冲突，已中止合并，未做任何覆盖。请本地解决冲突后推送。"
+            exit 1
+          fi
